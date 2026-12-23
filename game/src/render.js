@@ -421,6 +421,41 @@ function drawKart(ctx, kart, time) {
   ctx.stroke();
   ctx.restore();
 
+  // Golden Falcon aura: a pulsing sun-ring no one wants to touch.
+  if (kart.falconT > 0) {
+    ctx.save();
+    ctx.translate(kart.x, kart.y);
+    const r = 52 + Math.sin(time * 9 + kart.id) * 5;
+    const grad = ctx.createRadialGradient(0, 0, 18, 0, 0, r);
+    grad.addColorStop(0, 'rgba(255,215,0,0.05)');
+    grad.addColorStop(0.75, 'rgba(255,190,0,0.28)');
+    grad.addColorStop(1, 'rgba(255,215,0,0.65)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffd700';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    text(ctx, '☀', 0, -58, 26, '#ffd700', 'center', 900);
+    ctx.restore();
+  }
+  // Slipstream streaks while riding a rival's wake.
+  if (kart.slipT > 0 && kart.speed > 300) {
+    ctx.save();
+    ctx.translate(kart.x, kart.y);
+    ctx.rotate(kart.heading);
+    ctx.strokeStyle = 'rgba(174,233,255,0.85)';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    for (const off of [-26, 0, 26]) {
+      ctx.beginPath();
+      ctx.moveTo(58, off);
+      ctx.lineTo(58 + 34 + Math.sin(time * 22 + off) * 8, off);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
   // Shield bubble and spin stars live in world space.
   if (kart.shieldT > 0) {
     ctx.save();
@@ -597,7 +632,7 @@ function drawMinimap(ctx, race, x, y, w, h) {
   ctx.restore();
 }
 
-export function drawHud(ctx, race, w, h, time) {
+export function drawHud(ctx, race, w, h, time, cupLabel = '') {
   const player = race.karts[0];
   const lapShown = Math.min(race.def.laps, Math.max(1, player.lap));
   // Position + lap, top left.
@@ -608,9 +643,9 @@ export function drawHud(ctx, race, w, h, time) {
   // Race clock + laps, top centre.
   panel(ctx, w / 2 - 150, 18, 300, 62);
   text(ctx, formatTime(race.time), w / 2, 42, 30, '#fff', 'center', 900);
-  const lapText = player.bestLap
+  const lapText = cupLabel || (player.bestLap
     ? `best ${formatTime(player.bestLap)} · last ${formatTime(player.lastLap)}`
-    : race.def.name;
+    : race.def.name);
   text(ctx, lapText, w / 2, 66, 15, 'rgba(255,255,255,0.72)', 'center', 700);
   // Item slot, top right.
   panel(ctx, w - 196, 18, 178, 96);
@@ -624,6 +659,16 @@ export function drawHud(ctx, race, w, h, time) {
   } else {
     text(ctx, '—', w - 107, 72, 34, 'rgba(255,255,255,0.4)', 'center', 900);
     text(ctx, 'grab a ? crate', w - 107, 98, 14, 'rgba(255,255,255,0.6)', 'center', 700);
+  }
+  // Slipstream / Falcon meter, right under the item slot.
+  if (player.falconT > 0 || player.slipCharge > 0.05) {
+    panel(ctx, w - 196, 126, 178, 44);
+    const falcon = player.falconT > 0;
+    const frac = falcon ? player.falconT / 5 : Math.min(1, player.slipCharge / 1.15);
+    roundRect(ctx, w - 188, 152, 162 * frac, 10, 5);
+    ctx.fillStyle = falcon ? '#ffd700' : '#aee9ff';
+    ctx.fill();
+    text(ctx, falcon ? '☀ GOLDEN FALCON' : 'SLIPSTREAM…', w - 107, 142, 14, falcon ? '#ffd700' : '#aee9ff', 'center', 900);
   }
   // Standings strip, left under the position panel.
   const order = standings(race);
@@ -703,7 +748,8 @@ export function menuLayout(w, h) {
   const y = h * 0.46;
   return {
     cards: [0, 1, 2].map((i) => ({ x: x0 + i * (cardW + gap), y, w: cardW, h: 196, track: i })),
-    start: { x: w / 2 - 170, y: y + 228, w: 340, h: 68 },
+    start: { x: w / 2 - 352, y: y + 228, w: 340, h: 68 },
+    cup: { x: w / 2 + 12, y: y + 228, w: 340, h: 68 },
   };
 }
 
@@ -721,7 +767,7 @@ export function drawMenu(ctx, race, w, h, time, selected, hover) {
   text(ctx, 'DUNE DRIFT', w / 2, h * 0.16, 92, '#ffcf3f', 'center', 900);
   text(ctx, 'GRAND PRIX', w / 2, h * 0.16 + 76, 54, '#ffffff', 'center', 900);
   ctx.restore();
-  text(ctx, 'Eight karts · three laps · drift, boost and out-item the pack', w / 2, h * 0.16 + 132, 22, 'rgba(255,255,255,0.92)', 'center', 700);
+  text(ctx, 'Eight karts · three laps · drift, slipstream, Golden Falcon — or take the Cup', w / 2, h * 0.16 + 132, 22, 'rgba(255,255,255,0.92)', 'center', 700);
   const layout = menuLayout(w, h);
   const names = ['Palm Oasis Circuit', 'Canyon Switchbacks', 'Neon Harbor Nights'];
   const tags = [
@@ -753,13 +799,22 @@ export function drawMenu(ctx, race, w, h, time, selected, hover) {
   ctx.strokeStyle = '#8a5a00';
   ctx.lineWidth = 3;
   ctx.stroke();
-  text(ctx, '🏁  START RACE', w / 2, s.y + s.h / 2 + 1, 30, '#20160a', 'center', 900);
+  text(ctx, '🏁  START RACE', s.x + s.w / 2, s.y + s.h / 2 + 1, 30, '#20160a', 'center', 900);
+  const c = layout.cup;
+  roundRect(ctx, c.x, c.y, c.w, c.h, 18);
+  ctx.fillStyle = hover === 4 ? '#2a2f4a' : 'rgba(13,16,32,0.92)';
+  ctx.fill();
+  ctx.strokeStyle = '#ffcf3f';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  text(ctx, '🏆  GRAND PRIX CUP', c.x + c.w / 2, c.y + c.h / 2 - 8, 27, '#ffcf3f', 'center', 900);
+  text(ctx, 'all 3 tracks · points decide', c.x + c.w / 2, c.y + c.h / 2 + 20, 15, 'rgba(255,255,255,0.8)', 'center', 700);
   text(ctx, 'WASD / arrows drive · Shift drift (release for boost) · Space item · mouse: hold to accelerate, move to steer · M mute',
     w / 2, s.y + s.h + 34, 16, 'rgba(255,255,255,0.88)', 'center', 700);
   return layout;
 }
 
-export function drawResults(ctx, race, w, h) {
+export function drawResults(ctx, race, w, h, cup = null) {
   const order = standings(race);
   const player = race.karts[0];
   ctx.fillStyle = 'rgba(10,12,28,0.45)';
@@ -769,7 +824,9 @@ export function drawResults(ctx, race, w, h) {
   const x = (w - pw) / 2;
   const y = (h - ph) / 2;
   panel(ctx, x, y, pw, ph, 'rgba(13,16,32,0.92)');
-  const headline = player.position === 1 ? '🏆 YOU WIN!' : `You finished ${ordinal(player.position)}`;
+  const headline = cup && cup.final
+    ? (cup.champion ? '🏆 CUP CHAMPION!' : `Cup: you finished ${ordinal(cup.playerRank)}`)
+    : player.position === 1 ? '🏆 YOU WIN!' : `You finished ${ordinal(player.position)}`;
   text(ctx, headline, w / 2, y + 52, 46, '#ffcf3f', 'center', 900);
   text(ctx, `${race.def.name} · your time ${formatTime(player.finishTime)} · best lap ${formatTime(player.bestLap)}`,
     w / 2, y + 94, 17, 'rgba(255,255,255,0.85)', 'center', 700);
@@ -789,10 +846,14 @@ export function drawResults(ctx, race, w, h) {
     ctx.lineWidth = 2;
     ctx.stroke();
     text(ctx, kart.name, x + 120, rowY, 22, kart.isPlayer ? '#ffcf3f' : '#fff', 'left', kart.isPlayer ? 900 : 700);
-    const result = kart.finished ? formatTime(kart.finishTime) : `lap ${Math.min(race.def.laps, kart.lap)} · racing`;
+    const result = cup
+      ? `+${cup.earned[kart.id]} pts · ${cup.points[kart.id]} total`
+      : kart.finished ? formatTime(kart.finishTime) : `lap ${Math.min(race.def.laps, kart.lap)} · racing`;
     text(ctx, result, x + pw - 40, rowY, 19, 'rgba(255,255,255,0.85)', 'right', 700);
   });
-  text(ctx, 'Press R to race again · Enter for the menu', w / 2, y + ph - 34, 18, 'rgba(255,255,255,0.85)', 'center', 800);
+  text(ctx, cup
+    ? (cup.final ? 'Enter for the menu · R to run the Cup again' : `Enter: next race (${cup.nextName}) · R restart Cup`)
+    : 'Press R to race again · Enter for the menu', w / 2, y + ph - 34, 18, 'rgba(255,255,255,0.85)', 'center', 800);
 }
 
 export function drawPause(ctx, w, h) {

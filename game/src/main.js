@@ -4,7 +4,7 @@
 // scene instead of opening the menu.
 
 import { TRACKS } from './tracks.js';
-import { createRace, stepRace } from './race.js';
+import { CUP_POINTS, createRace, standings, stepRace } from './race.js';
 import { drawHud, drawMenu, drawPause, drawResults, drawWorld, menuLayout } from './render.js';
 import { GameAudio } from './audio.js';
 import { Input } from './input.js';
@@ -37,6 +37,8 @@ let selectedTrack = 0;
 let race = createRace(TRACKS[0], 3);
 let hover = -1;
 let raceSeed = 3;
+// Grand Prix Cup: all three tracks back to back, points decide the champion.
+let cup = null; // { round, points[8], earned[8], final, champion, playerRank, nextName }
 
 if (shotName) {
   const staged = stageShot(shotName, TRACKS);
@@ -55,7 +57,28 @@ function startRace(trackIndex) {
   status.textContent = `${race.def.name}: three laps against seven rivals. Good luck!`;
 }
 
+function startCup() {
+  cup = { round: 0, points: Array(8).fill(0), earned: Array(8).fill(0), final: false, champion: false, playerRank: 8, nextName: '' };
+  startRace(0);
+  status.textContent = 'Grand Prix Cup, round 1 of 3: Palm Oasis Circuit.';
+}
+
+function settleCup() {
+  const order = standings(race);
+  cup.earned = Array(8).fill(0);
+  order.forEach((kart, i) => {
+    cup.earned[kart.id] = CUP_POINTS[i];
+    cup.points[kart.id] += CUP_POINTS[i];
+  });
+  cup.final = cup.round >= 2;
+  const table = race.karts.map((k) => k.id).sort((a, b) => cup.points[b] - cup.points[a]);
+  cup.playerRank = table.indexOf(0) + 1;
+  cup.champion = cup.final && cup.playerRank === 1;
+  cup.nextName = cup.final ? '' : TRACKS[cup.round + 1].name;
+}
+
 function toMenu() {
+  cup = null;
   race = createRace(TRACKS[selectedTrack], 3);
   screen = 'menu';
   audio.setEngine(0, false);
@@ -72,6 +95,7 @@ function handleMenu() {
     if (hit(card, input.mouseX, input.mouseY)) hover = i;
   });
   if (hit(layout.start, input.mouseX, input.mouseY)) hover = 3;
+  if (hit(layout.cup, input.mouseX, input.mouseY)) hover = 4;
   for (const click of input.takeClicks()) {
     audio.ensure();
     let picked = false;
@@ -84,13 +108,15 @@ function handleMenu() {
         picked = true;
       }
     });
-    if (!picked && hit(layout.start, click.x, click.y)) startRace(selectedTrack);
+    if (!picked && hit(layout.cup, click.x, click.y)) startCup();
+    else if (!picked && hit(layout.start, click.x, click.y)) { cup = null; startRace(selectedTrack); }
   }
   if (input.wasPressed('1', '2', '3')) {
     selectedTrack = Number(['1', '2', '3'].find((k) => input.wasPressed(k))) - 1;
     race = createRace(TRACKS[selectedTrack], 3);
   }
-  if (input.wasPressed('enter', ' ')) startRace(selectedTrack);
+  if (input.wasPressed('g')) startCup();
+  else if (input.wasPressed('enter', ' ')) { cup = null; startRace(selectedTrack); }
 }
 
 const STEP = 1 / 60;
@@ -115,8 +141,11 @@ function frame(now) {
     drawMenu(ctx, race, W, H, elapsed, selectedTrack, hover);
   } else if (screen === 'race' || screen === 'results') {
     if (input.wasPressed('escape', 'p') && screen === 'race') screen = 'pause';
-    else if (input.wasPressed('r')) startRace(selectedTrack);
-    else if (screen === 'results' && input.wasPressed('enter')) toMenu();
+    else if (input.wasPressed('r')) { if (cup) startCup(); else startRace(selectedTrack); }
+    else if (screen === 'results' && input.wasPressed('enter')) {
+      if (cup && !cup.final) { cup.round += 1; startRace(cup.round); }
+      else toMenu();
+    }
     input.raceLive = screen === 'race' && race.phase === 'racing';
     const controls = input.controls(W);
     // Screenshot scenes hold their staged frame; only ambient animation runs.
@@ -132,17 +161,24 @@ function frame(now) {
       if (race.phase === 'finished' && screen === 'race') {
         screen = 'results';
         const place = race.karts[0].position;
-        status.textContent = place === 1 ? 'You win the Grand Prix!' : `Finished in position ${place} of 8.`;
+        if (cup) {
+          settleCup();
+          status.textContent = cup.final
+            ? (cup.champion ? 'Cup Champion!' : `Cup finished: you are ${cup.playerRank} of 8 on points.`)
+            : `Round ${cup.round + 1} done. Next: ${cup.nextName}.`;
+        } else {
+          status.textContent = place === 1 ? 'You win the Grand Prix!' : `Finished in position ${place} of 8.`;
+        }
       }
     }
     drawWorld(ctx, race, W, H, elapsed);
-    drawHud(ctx, race, W, H, elapsed);
-    if (screen === 'results') drawResults(ctx, race, W, H);
+    drawHud(ctx, race, W, H, elapsed, cup ? `CUP round ${cup.round + 1}/3 · you ${cup.points[0]} pts` : '');
+    if (screen === 'results') drawResults(ctx, race, W, H, cup);
     const player = race.karts[0];
     audio.setEngine(Math.min(1, player.speed / 640), screen === 'race');
   } else if (screen === 'pause') {
     if (input.wasPressed('escape', 'p')) screen = 'race';
-    else if (input.wasPressed('r')) startRace(selectedTrack);
+    else if (input.wasPressed('r')) { if (cup) startCup(); else startRace(selectedTrack); }
     else if (input.wasPressed('q')) toMenu();
     drawWorld(ctx, race, W, H, elapsed);
     drawHud(ctx, race, W, H, elapsed);
@@ -158,5 +194,7 @@ window.__duneDrift = {
   get screen() { return screen; },
   get race() { return race; },
   startRace,
+  startCup,
+  get cup() { return cup; },
   tracks: TRACKS.map((t) => t.name),
 };

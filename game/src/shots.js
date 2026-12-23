@@ -69,6 +69,8 @@ export function stageShot(name, tracks) {
     drive(race, 0.55, (input) => ({ ...input, throttle: 1, steer: bend * 0.38, drift: true }));
     player.driftTier = 2;
     player.driftCharge = 1.5;
+    player.slipCharge = 0.85;
+    player.slipT = 0.25;
     race.banner = 'Drift boost charged!';
     race.bannerT = 2;
     return { race, screen: 'race' };
@@ -88,7 +90,10 @@ export function stageShot(name, tracks) {
     player.lapStart = race.time - 7;
     // Fire the seeker lantern so it glows in frame, chasing the kart ahead.
     drive(race, 0.38, (input, t) => (t < STEP * 2 ? { ...input, useItem: true } : input));
-    race.banner = 'Seeker Lantern away!';
+    player.item = 'falcon';
+    player.itemCharges = 1;
+    player.falconT = 4.2;
+    race.banner = 'Golden Falcon!';
     race.bannerT = 2;
     return { race, screen: 'race' };
   }

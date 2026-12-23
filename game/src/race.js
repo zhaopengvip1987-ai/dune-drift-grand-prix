@@ -22,6 +22,7 @@ export const ITEMS = {
   shield: { name: 'Bubble Shield', icon: '◯', blurb: 'Blocks one hit.' },
   datepit: { name: 'Sticky Date Pit', icon: '●', blurb: 'Drop it. Someone will find it.' },
   lantern: { name: 'Seeker Lantern', icon: '✦', blurb: 'Homes in on the kart ahead.' },
+  falcon: { name: 'Golden Falcon', icon: '☀', blurb: 'Five seconds untouchable — and fast.' },
 };
 
 const TOP_SPEED = 470;       // px/s on asphalt
@@ -48,7 +49,7 @@ export function createRace(trackDef, seed = 1) {
       lap: 1, lapStart: 0, lastLap: null, bestLap: null,
       position: slot + 1, finished: false, finishTime: null,
       item: null, itemCharges: 0, roulette: 0, rouletteFace: 'nitro',
-      boostT: 0, shieldT: 0, spinT: 0, invulnT: 0, padCool: {},
+      boostT: 0, shieldT: 0, spinT: 0, invulnT: 0, padCool: {}, falconT: 0, slipCharge: 0, slipT: 0,
       drifting: false, driftDir: 0, driftCharge: 0, driftTier: 0,
       offroad: false, onDirt: false, wrongWay: false, speed: 0,
       skill: i === 0 ? 1 : 0.895 + rand() * 0.065,
@@ -97,7 +98,7 @@ function rollItem(race, kart) {
     ? [['datepit', 34], ['shield', 30], ['nitro', 26], ['lantern', 10]]
     : place <= 5
       ? [['nitro', 30], ['lantern', 26], ['shield', 20], ['datepit', 14], ['triple', 10]]
-      : [['triple', 30], ['lantern', 30], ['nitro', 26], ['shield', 14]];
+      : [['falcon', 18], ['triple', 26], ['lantern', 26], ['nitro', 20], ['shield', 10]];
   let total = 0;
   for (const [, w] of table) total += w;
   let pick = race.rand() * total;
@@ -126,6 +127,12 @@ function useItem(race, kart) {
     });
     kart.item = null;
     if (kart.isPlayer) race.events.push('drop');
+  } else if (item === 'falcon') {
+    kart.falconT = 5;
+    kart.boostT = Math.max(kart.boostT, 5);
+    kart.item = null;
+    burst(race, kart.x, kart.y, '#ffd700', 26, 260);
+    if (kart.isPlayer) { race.events.push('boost'); race.banner = 'Golden Falcon!'; race.bannerT = 1.6; }
   } else if (item === 'lantern') {
     const ahead = standings(race).filter((k) => k.id !== kart.id && !k.finished && k.progress > kart.progress);
     const target = ahead.length ? ahead[ahead.length - 1] : null;
@@ -141,7 +148,7 @@ function useItem(race, kart) {
 }
 
 function hitKart(race, kart, source) {
-  if (kart.spinT > 0 || kart.invulnT > 0 || kart.finished) return false;
+  if (kart.spinT > 0 || kart.invulnT > 0 || kart.finished || kart.falconT > 0) return false;
   if (kart.shieldT > 0) {
     kart.shieldT = 0;
     kart.invulnT = 1.6;
@@ -270,15 +277,40 @@ function stepKart(race, kart, input, dt) {
     kart.heading += steerInput * steerRate * dt * (1 - Math.min(0.34, Math.abs(vf) / 2600));
   }
 
+  // Slipstream: sit in a rival's wake and the air itself pays you back.
+  kart.slipT = Math.max(0, kart.slipT - dt);
+  if (race.phase === 'racing' && vf > 300 && kart.spinT <= 0 && !kart.finished) {
+    let inWake = false;
+    for (const other of race.karts) {
+      if (other.id === kart.id || other.finished) continue;
+      const dx = other.x - kart.x;
+      const dy = other.y - kart.y;
+      const ahead = dx * fx + dy * fy;
+      const side = Math.abs(-dx * fy + dy * fx);
+      if (ahead > 46 && ahead < 168 && side < 44) { inWake = true; break; }
+    }
+    if (inWake) {
+      kart.slipCharge += dt;
+      kart.slipT = 0.25;
+      if (kart.slipCharge >= 1.15) {
+        kart.slipCharge = 0;
+        kart.boostT = Math.max(kart.boostT, 0.95);
+        burst(race, kart.x, kart.y, '#aee9ff', 16, 210);
+        if (kart.isPlayer) { race.events.push('boost'); race.banner = 'Slipstream!'; race.bannerT = 1.3; }
+      }
+    } else kart.slipCharge = Math.max(0, kart.slipCharge - dt * 1.6);
+  } else kart.slipCharge = 0;
+
   // Engine, brake, drag and the surface ceiling.
-  let ceiling = kart.boostT > 0 ? BOOST_SPEED
+  let ceiling = kart.falconT > 0 ? 612 : kart.boostT > 0 ? BOOST_SPEED
     : kart.offroad ? OFFROAD_SPEED : kart.onDirt ? DIRT_SPEED : TOP_SPEED;
   if (!kart.isPlayer) {
     // Gentle rubber-banding keeps the pack honest without teleporting anyone.
     const player = race.karts[0];
     const gap = (kart.progress - player.progress) / SAMPLES;
     ceiling *= kart.skill * (gap > 0.22 ? 0.965 : gap < -0.22 ? 1.045 : 1);
-    if (kart.boostT > 0) ceiling = BOOST_SPEED * kart.skill;
+    if (kart.falconT > 0) ceiling = 612 * kart.skill;
+    else if (kart.boostT > 0) ceiling = BOOST_SPEED * kart.skill;
   }
   if (race.phase === 'countdown') {
     vf = 0; vl = 0;
@@ -311,6 +343,14 @@ function stepKart(race, kart, input, dt) {
       size: 6, gravity: -26,
     });
   }
+  if (kart.falconT > 0 && race.rand() < 0.95) {
+    race.particles.push({
+      x: kart.x + (race.rand() - 0.5) * 56, y: kart.y + (race.rand() - 0.5) * 56,
+      vx: -kart.vx * 0.35, vy: -kart.vy * 0.35 - 30,
+      life: 0.45, maxLife: 0.45, color: race.rand() < 0.5 ? '#ffd700' : '#fff3b0',
+      size: 5, gravity: 0,
+    });
+  }
   if (kart.boostT > 0 && race.rand() < 0.9) {
     race.particles.push({
       x: kart.x - nfx * 32, y: kart.y - nfy * 32,
@@ -326,6 +366,7 @@ function stepKart(race, kart, input, dt) {
   kart.shieldT = Math.max(0, kart.shieldT - dt);
   kart.spinT = Math.max(0, kart.spinT - dt);
   kart.invulnT = Math.max(0, kart.invulnT - dt);
+  kart.falconT = Math.max(0, kart.falconT - dt);
   kart.bumpCool = Math.max(0, kart.bumpCool - dt);
   for (const id of Object.keys(kart.padCool)) {
     kart.padCool[id] -= dt;
@@ -473,6 +514,8 @@ function stepCollisions(race) {
       const ny = dy / d;
       a.x -= nx * push; a.y -= ny * push;
       b.x += nx * push; b.y += ny * push;
+      if (a.falconT > 0 && b.falconT <= 0) hitKart(race, b, 'falcon');
+      if (b.falconT > 0 && a.falconT <= 0) hitKart(race, a, 'falcon');
       const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
       if (rel < 0) {
         a.vx += nx * rel * 0.42; a.vy += ny * rel * 0.42;
@@ -559,3 +602,6 @@ export function formatTime(seconds) {
 export function ordinal(n) {
   return ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'][n - 1] || `${n}th`;
 }
+
+/** Championship points for places 1..8. */
+export const CUP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
